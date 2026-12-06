@@ -3,6 +3,15 @@
 The project predicts per-flow network delay from routing, link, queue, and
 traffic configuration. See [the project plan](PLAN.md) and [the dataset census](docs/DATA.md).
 
+## Architecture
+
+![Architecture of the AI digital twin, from RouteNet-Fermi data through model training and lab validation to Project 4's latency gate](docs/architecture.svg)
+
+The diagram covers the M1–M6 flow, including the measured twin-to-lab gap and the
+fail-closed Project 4 integration. See the [M5 findings](docs/M5_HELDOUT_FINDINGS.md)
+and the [M6 latency-gate contract](https://github.com/fauzan111/AI-network-change-assistant-with-pre-deployment-verification/blob/main/docs/M6_LATENCY_GATE.md)
+for the evidence and pilot limits.
+
 ## Delay baselines
 
 All three baselines take configured traffic rates and mean packet sizes as

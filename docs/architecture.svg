@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1080" viewBox="0 0 1600 1080" role="img" aria-labelledby="title desc">
+  <title id="title">AI digital twin project architecture</title>
+  <desc id="desc">The RouteNet-Fermi dataset is parsed and evaluated, a PyTorch graph neural network is trained and frozen, and its local prediction API supports what-if analysis, lab comparison, and a fail-closed latency check in Project 4.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#52647d"/></marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#233753" flood-opacity=".10"/></filter>
+    <style>
+      text { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #172b4d; }
+      .title { font-size: 34px; font-weight: 750; letter-spacing: -.5px; }
+      .subtitle { font-size: 17px; fill: #52647d; }
+      .lane { font-size: 14px; font-weight: 750; letter-spacing: 1.4px; fill: #60738d; }
+      .box-title { font-size: 19px; font-weight: 700; }
+      .body { font-size: 15px; fill: #425570; }
+      .small { font-size: 13px; fill: #586b83; }
+      .badge { font-size: 12px; font-weight: 800; letter-spacing: .6px; }
+      .card { filter: url(#shadow); stroke-width: 1.5; }
+      .arrow { fill: none; stroke: #52647d; stroke-width: 2.5; marker-end: url(#arrow); }
+      .dashed { stroke-dasharray: 8 7; }
+    </style>
+  </defs>
+  <rect width="1600" height="1080" rx="24" fill="#f5f8fc"/>
+  <text x="64" y="66" class="title">AI Digital Twin | From simulator data to safer network changes</text>
+  <text x="64" y="98" class="subtitle">A local PyTorch RouteNet-Fermi model predicts per-flow delay; measured evidence defines where to trust it.</text>
+
+  <text x="64" y="145" class="lane">1 · BUILD THE MODEL</text>
+  <rect x="64" y="166" width="300" height="196" rx="18" fill="#e9f0ff" stroke="#b7c9f3" class="card"/>
+  <rect x="86" y="186" width="112" height="25" rx="12" fill="#d3e1ff"/><text x="100" y="203" class="badge" fill="#244e9b">SOURCE DATA</text>
+  <text x="88" y="244" class="box-title">RouteNet-Fermi</text><text x="88" y="272" class="body">All Mixed simulator dataset</text><text x="88" y="297" class="body">Flows · routes · queues · links</text><text x="88" y="330" class="small">UPC-owned data stays local; not redistributed</text>
+  <path d="M 370 264 L 415 264" class="arrow"/>
+  <rect x="426" y="166" width="300" height="196" rx="18" fill="#e9f8f5" stroke="#a8d9cf" class="card"/>
+  <rect x="448" y="186" width="91" height="25" rx="12" fill="#ccefe7"/><text x="463" y="203" class="badge" fill="#16725f">M1 · DATA</text>
+  <text x="450" y="244" class="box-title">Parse &amp; prepare</text><text x="450" y="272" class="body">Read samples and stable flow IDs</text><text x="450" y="297" class="body">Build padded graph tensors</text><text x="450" y="330" class="small">Census · validation · reusable cache</text>
+  <path d="M 732 264 L 777 264" class="arrow"/>
+  <rect x="788" y="166" width="350" height="196" rx="18" fill="#e9f8f5" stroke="#a8d9cf" class="card"/>
+  <rect x="810" y="186" width="161" height="25" rx="12" fill="#ccefe7"/><text x="825" y="203" class="badge" fill="#16725f">M2–M3 · MODELS</text>
+  <text x="812" y="244" class="box-title">Evaluate &amp; train</text><text x="812" y="272" class="body">Queueing + learned baselines</text><text x="812" y="297" class="body">PyTorch flow–queue–link GNN</text><text x="812" y="330" class="small">Per-flow delay in native simulator units</text>
+  <path d="M 1144 264 L 1189 264" class="arrow"/>
+  <rect x="1200" y="166" width="336" height="196" rx="18" fill="#fff5df" stroke="#edcf8b" class="card"/>
+  <rect x="1222" y="186" width="131" height="25" rx="12" fill="#ffe6ae"/><text x="1237" y="203" class="badge" fill="#8b5a00">FROZEN MODEL</text>
+  <text x="1224" y="244" class="box-title">RouteNet-Fermi GNN</text><text x="1224" y="272" class="body">Selected checkpoint: m3-full.pt</text><text x="1224" y="297" class="body">SHA-256 pinned by M6 profile</text><text x="1224" y="330" class="small">Local inference · no paid API</text>
+
+  <text x="64" y="420" class="lane">2 · PREDICT A NETWORK SCENARIO</text>
+  <rect x="64" y="444" width="350" height="176" rx="18" fill="#ffffff" stroke="#cbd5e1" class="card"/>
+  <rect x="86" y="464" width="110" height="25" rx="12" fill="#e8edf4"/><text x="101" y="481" class="badge" fill="#45566e">INPUTS</text>
+  <text x="88" y="522" class="box-title">Network scenario</text><text x="88" y="550" class="body">Directed topology &amp; candidate routes</text><text x="88" y="575" class="body">Traffic rates · packets · queues</text><text x="88" y="600" class="small">All assumptions explicit in the request</text>
+  <path d="M 420 532 L 476 532" class="arrow"/>
+  <rect x="488" y="444" width="604" height="176" rx="18" fill="#eaf2ff" stroke="#aec5f1" class="card"/>
+  <rect x="510" y="464" width="164" height="25" rx="12" fill="#d3e1ff"/><text x="525" y="481" class="badge" fill="#244e9b">M4 · LOCAL API</text>
+  <text x="512" y="522" class="box-title">What-if inference service</text><text x="512" y="550" class="body">/what-if compares a scenario before and after a change</text><text x="512" y="575" class="body">/predict scores explicit candidate routes for Project 4</text><text x="512" y="600" class="small">Returns per-flow status, route and native-unit delay</text>
+  <path d="M 1098 532 L 1154 532" class="arrow"/>
+  <rect x="1166" y="444" width="370" height="176" rx="18" fill="#ffffff" stroke="#cbd5e1" class="card"/>
+  <rect x="1188" y="464" width="119" height="25" rx="12" fill="#e8edf4"/><text x="1203" y="481" class="badge" fill="#45566e">OUTPUT</text>
+  <text x="1190" y="522" class="box-title">Delay per flow</text><text x="1190" y="550" class="body">RouteNet-Fermi prediction</text><text x="1190" y="575" class="body">Unit conversion is explicit per use case</text><text x="1190" y="600" class="small">Unsupported inputs remain unsupported</text>
+  <path d="M 1368 370 L 1368 408 L 790 408 L 790 436" class="arrow"/>
+
+  <text x="64" y="684" class="lane">3 · MEASURE THE GAP &amp; GATE CHANGES</text>
+  <rect x="64" y="708" width="698" height="272" rx="18" fill="#fff8eb" stroke="#edcf8b" class="card"/>
+  <rect x="88" y="730" width="105" height="25" rx="12" fill="#ffe6ae"/><text x="103" y="747" class="badge" fill="#8b5a00">M5 · LAB</text>
+  <text x="90" y="790" class="box-title">Compare twin predictions with Containerlab</text><text x="90" y="822" class="body">Shaped traffic + per-flow packet captures → observed delay</text><text x="90" y="850" class="body">Predicted vs observed → gap by load, with block uncertainty</text>
+  <rect x="90" y="880" width="646" height="72" rx="12" fill="#fff0cf"/><text x="110" y="909" class="body" font-weight="700">Finding:</text><text x="177" y="909" class="body">lower low/mid-load error; large near-load gap</text><text x="110" y="934" class="small">Calibration is specific to the measured lab scenario, not a universal SLA.</text>
+
+  <rect x="838" y="708" width="698" height="272" rx="18" fill="#f1edff" stroke="#c9b9f1" class="card"/>
+  <rect x="862" y="730" width="105" height="25" rx="12" fill="#e1d8ff"/><text x="877" y="747" class="badge" fill="#5738a1">M6 · P4</text>
+  <text x="864" y="790" class="box-title">Fail-closed pre-deployment latency check</text><text x="864" y="822" class="body">Structured intent → candidate config → Batfish reachability/routes</text><text x="864" y="850" class="body">Local twin scores explicit flows against per-flow budgets</text>
+  <rect x="864" y="880" width="646" height="72" rx="12" fill="#e8e1ff"/><text x="884" y="909" class="body" font-weight="700">PASS</text><text x="936" y="909" class="body">may proceed to approval</text><text x="1164" y="909" class="body" font-weight="700">BREACH / INCONCLUSIVE</text><text x="884" y="934" class="small">blocks approval; M6 demo ran dry-run only with illustrative budgets</text>
+  <path d="M 790 628 L 790 665 L 414 665 L 414 700" class="arrow dashed"/><path d="M 790 628 L 790 665 L 1186 665 L 1186 700" class="arrow dashed"/>
+  <text x="64" y="1032" class="small">M1–M6 are implemented. The diagram shows the current project boundary; lab assumptions remain documented and auditable.</text>
+</svg>
