@@ -18,10 +18,23 @@
 
 # -*- coding: utf-8 -*-
 
-import os, tarfile, numpy, math, networkx, queue, random,traceback
+import os, tarfile, numpy, networkx, random,traceback
+from contextlib import ExitStack, closing
+from dataclasses import dataclass
 from enum import IntEnum
+from itertools import count
+from typing import Optional
 
 import timeit
+
+@dataclass(frozen=True)
+class DatanetIssue:
+    """An unstable record, missing optional data, or decoding or archive error."""
+
+    archive: str
+    record_index: Optional[int]
+    kind: str
+    message: str
 
 class DatanetException(Exception):
     """
@@ -142,6 +155,8 @@ class Sample:
     port_stats = None
 
     data_set_file = None
+    # Zero-based physical record in the archive, before filters or skips.
+    record_index = None
     _results_line = None
     _traffic_line = None
     _input_files_line = None
@@ -490,7 +505,7 @@ class DatanetAPI:
     """
 
     def __init__ (self, data_folder, intensity_values = [], topology_sizes = [],
-                  shuffle=False, seed=None):
+                  shuffle=False, seed=None, *, on_issue=None):
         """
         Initialization of the PasringTool instance
 
@@ -506,6 +521,8 @@ class DatanetAPI:
             to the specified values.
         shuffle: boolean
             Specify if all files should be shuffled. By default false
+        on_issue : callable, optional
+            Receives DatanetIssue objects. The default prints diagnostics.
         Returns
         -------
         None.
@@ -516,6 +533,7 @@ class DatanetAPI:
         self.intensity_values = intensity_values
         self.topology_sizes = topology_sizes
         self.shuffle = shuffle
+        self.on_issue = on_issue
         if seed:
             self.seed = seed
         else:
@@ -557,10 +575,10 @@ class DatanetAPI:
         """
         if not type(tuple_files_lst) is list:
             raise DatanetException("ERROR: The argument of set_files_to_process should be a list of tuples -> [(root_dir,file),...]")
-        for tuple in tuple_files_lst:
-            if not type(tuple) is tuple or len(tuple) != 2:
+        for entry in tuple_files_lst:
+            if not type(entry) is tuple or len(entry) != 2:
                 raise DatanetException("ERROR: The argument of set_files_to_process should be a list of tuples -> [(root_dir,file),...]")
-            if (not tuple in self._all_tuple_files):
+            if entry not in self._all_tuple_files:
                 raise DatanetException("ERROR: Selected tupla not belong to the list of tuples returned by get_available_files()")
 
         self._selected_tuple_files = tuple_files_lst.copy()
@@ -645,14 +663,7 @@ class DatanetAPI:
         MatrixPath = numpy.empty((netSize, netSize), dtype=object)
         for src in range (0,netSize):
             for dst in range (0,netSize):
-                node = src
-                path = [node]
-                while (R[node][dst] != -1):
-                    out_port = R[node][dst];
-                    next_node = node_port_dst[node][out_port]
-                    path.append(next_node)
-                    node = next_node
-                MatrixPath[src][dst] = path
+                MatrixPath[src][dst] = self._follow_route(R, node_port_dst, src, dst)
         return (MatrixPath)
 
     def _create_routing_matrix_from_src_routing_dir(self, G, src_routing_dir):
@@ -683,15 +694,21 @@ class DatanetAPI:
         for src in range (0,netSize):
             R = src_R[src]
             for dst in range (0,netSize):
-                node = src
-                path = [node]
-                while (R[node][dst] != -1):
-                    out_port = R[node][dst];
-                    next_node = node_port_dst[node][out_port]
-                    path.append(next_node)
-                    node = next_node
-                MatrixPath[src][dst] = path
+                MatrixPath[src][dst] = self._follow_route(R, node_port_dst, src, dst)
         return (MatrixPath)
+
+    @staticmethod
+    def _follow_route(routing, port_destinations, src, dst):
+        node = src
+        path = [node]
+        visited = {node}
+        while routing[node][dst] != -1:
+            node = port_destinations[node][routing[node][dst]]
+            if node in visited:
+                raise ValueError(f"Routing loop for source {src}, destination {dst}")
+            visited.add(node)
+            path.append(node)
+        return path
 
     def _create_routing_matrix(self, G,routing_file):
         """
@@ -714,6 +731,8 @@ class DatanetAPI:
             MatrixPath = self._create_routing_matrix_from_dst_routing_file(G,routing_file)
         elif(os.path.isdir(routing_file)):
             MatrixPath = self._create_routing_matrix_from_src_routing_dir(G,routing_file)
+        else:
+            raise FileNotFoundError(f"Routing input does not exist: {routing_file}")
 
         return (MatrixPath)
 
@@ -758,118 +777,122 @@ class DatanetAPI:
 
         """
 
-        try:
-            fd = open(file,"r")
-        except:
-            print ("ERROR: %s not exists" % (file))
-            exit(-1)
-
-        for line in fd:
-            aux = line.split(";")
-            G[int(aux[0])][int(aux[1])][0]["bandwidth"] = int(aux[2])
+        with open(file, "r") as fd:
+            for line in fd:
+                aux = line.split(";")
+                G[int(aux[0])][int(aux[1])][0]["bandwidth"] = int(aux[2])
 
     def __iter__(self):
-        """
-
-
-        Yields
-        ------
-        s : Sample
-            Sample instance containing information about the last line read
-            from the dataset.
-
-        """
-
-        g = None
-
-        if (len(self._selected_tuple_files) > 0):
-            tuple_files = self._selected_tuple_files
-        else:
-            tuple_files = self._all_tuple_files
-
+        """Yield decoded samples, reporting unusable records and archives."""
+        tuple_files = (self._selected_tuple_files or self._all_tuple_files).copy()
         if self.shuffle:
             random.Random(self.seed).shuffle(tuple_files)
-        ctr = 0
         for root, file in tuple_files:
-            try:
-                it = 0
-                tar = tarfile.open(os.path.join(root, file), 'r:gz')
-                dir_info = tar.next()
-                results_file = tar.extractfile(dir_info.name+"/simulationResults.txt")
-                traffic_file = tar.extractfile(dir_info.name+"/traffic.txt")
-                status_file = tar.extractfile(dir_info.name+"/stability.txt")
-                input_files = tar.extractfile(dir_info.name+"/input_files.txt")
-                if (dir_info.name+"/flowSimulationResults.txt" in tar.getnames()):
-                    flowresults_file = tar.extractfile(dir_info.name+"/flowSimulationResults.txt")
-                else:
-                    flowresults_file = None
-                if (dir_info.name+"/linkUsage.txt" in tar.getnames()):
-                    link_usage_file = tar.extractfile(dir_info.name+"/linkUsage.txt")
-                else:
-                    link_usage_file = None
-                while(True):
-                    s = Sample()
-                    s._set_data_set_file_name(os.path.join(root, file))
-
-                    s._results_line = results_file.readline().decode()[:-2]
-                    s._traffic_line = traffic_file.readline().decode()[:-1]
-                    if (flowresults_file):
-                        s._flowresults_line = flowresults_file.readline().decode()[:-2]
-                    s._status_line = status_file.readline().decode()[:-1]
-                    s._input_files_line = input_files.readline().decode()[:-1]
-                    if (link_usage_file):
-                        s._link_usage_line = link_usage_file.readline().decode()[:-1]
-                    if (len(s._results_line) == 0) or (len(s._traffic_line) == 0):
-                        break
-                    if (not ";OK;" in s._status_line):
-                        print ("Removed iteration: "+s._status_line)
-                        continue;
-
-                    # Filter traffic intensity
-                    if (len(self.intensity_values) != 0):
-                        ptr = s._traffic_line.find('|')
-                        specific_intensity = float(s._traffic_line[0:ptr])
-                        if(specific_intensity < self.intensity_values[0]) or (specific_intensity > self.intensity_values[1]):
-                            continue
-
-                    used_files = s._input_files_line.split(';')
-                    s._graph_file = os.path.join(root,"graphs",used_files[1])
-                    s._routing_file = os.path.join(root,"routings",used_files[2])
-                    if (s._graph_file in self._graphs_dic):
-                        g = self._graphs_dic[s._graph_file]
+            with closing(self._iter_archive(root, file)) as items:
+                for item in items:
+                    if isinstance(item, Sample):
+                        yield item
+                    elif self.on_issue is not None:
+                        self.on_issue(item)
+                    elif item.kind == "unstable_record":
+                        print("Removed iteration: " + item.message)
                     else:
-                        g = networkx.read_gml(s._graph_file, destringizer=int)
-                        self._graphs_dic[s._graph_file] = g
+                        print(f"Error in the file: {file}   iteration: {item.record_index}: {item.message}")
 
-                    # Filter topology size
-                    if (len(self.topology_sizes) != 0 and not len(g) in self.topology_sizes):
+    def _iter_archive(self, root, file):
+        archive = os.path.join(root, file)
+        record_index = None
+        try:
+            with tarfile.open(archive, "r:gz") as tar, ExitStack() as readers:
+                folder = tar.next()
+                if folder is None:
+                    raise ValueError("Empty archive")
+                required = ("simulationResults.txt", "traffic.txt", "stability.txt", "input_files.txt")
+                optional = ("flowSimulationResults.txt", "linkUsage.txt")
+                members = set(tar.getnames())
+                sources = {}
+                for name in (*required, *optional):
+                    member = f"{folder.name}/{name}"
+                    if name in optional and member not in members:
                         continue
+                    stream = tar.extractfile(member)
+                    if stream is None:
+                        raise ValueError(f"Archive member is not a file: {member}")
+                    sources[name] = readers.enter_context(stream)
 
-                    if (len(used_files) == 4):
-                        self._graph_links_update(g,os.path.join(root,"links_bw",used_files[3]))
+                absent_optional = set()
+                for record_index in count():
+                    raw = {name: stream.readline() for name, stream in sources.items()}
+                    exhausted = [name for name in required if not raw[name]]
+                    if len(exhausted) == len(required):
+                        trailing = [name for name in optional if raw.get(name)]
+                        if trailing:
+                            raise ValueError(f"Optional streams contain extra records: {', '.join(trailing)}")
+                        break
+                    if exhausted:
+                        raise ValueError(f"Record streams have different lengths: {', '.join(exhausted)} ended early")
+                    for name in optional:
+                        if name in raw and not raw[name] and name not in absent_optional:
+                            absent_optional.add(name)
+                            yield DatanetIssue(
+                                archive, record_index, "optional_stream_short", f"{name} ended early"
+                            )
+                    try:
+                        status = raw["stability.txt"].decode()[:-1]
+                        if not status.strip():
+                            raise ValueError("Blank stability record")
+                        if ";OK;" not in status:
+                            yield DatanetIssue(archive, record_index, "unstable_record", status)
+                            continue
+                        sample = self._decode_sample(root, archive, record_index, raw, status)
+                    except Exception as error:
+                        yield DatanetIssue(archive, record_index, "record_error",
+                                           f"{type(error).__name__}: {error}")
+                        continue
+                    if sample is not None:
+                        yield sample
+        except Exception as error:
+            yield DatanetIssue(archive, record_index, "archive_error", f"{type(error).__name__}: {error}")
 
-                    # XXX We considerer that all graphs using the same routing file have the same topology
-                    if (s._routing_file in self._routings_dic):
-                        routing_matrix = self._routings_dic[s._routing_file]
-                    else:
-                        routing_matrix = self._create_routing_matrix(g,s._routing_file)
-                        self._routings_dic[s._routing_file] = routing_matrix
+    def _decode_sample(self, root, archive, record_index, raw, status):
+        s = Sample()
+        s._set_data_set_file_name(archive)
+        s.record_index = record_index
+        s._results_line = raw["simulationResults.txt"].decode()[:-2]
+        s._traffic_line = raw["traffic.txt"].decode()[:-1]
+        s._flowresults_line = raw.get("flowSimulationResults.txt", b"").decode()[:-2]
+        s._status_line = status
+        s._input_files_line = raw["input_files.txt"].decode()[:-1]
+        s._link_usage_line = raw.get("linkUsage.txt", b"").decode()[:-1]
+        if not s._results_line.strip() or not s._traffic_line.strip():
+            raise ValueError("Blank simulation results or traffic record")
 
-                    s._set_routing_matrix(routing_matrix)
-                    s._set_topology_object(g)
-                    self._process_flow_results(s)
-                    if (s._link_usage_line):
-                        self._process_link_usage(s)
-                    it +=1
-                    yield s
-            except (GeneratorExit,SystemExit) as e:
-                raise
-            except:
-                #traceback.print_exc()
-                print ("Error in the file: %s   iteration: %d" % (file,it))
+        if len(self.intensity_values) != 0:
+            specific_intensity = float(s._traffic_line.split("|", 1)[0])
+            if not self.intensity_values[0] <= specific_intensity <= self.intensity_values[1]:
+                return None
 
-            ctr += 1
-            #print("Progress check: %d/%d" % (ctr,len(tuple_files)))
+        used_files = s._input_files_line.split(";")
+        s._graph_file = os.path.join(root, "graphs", used_files[1])
+        s._routing_file = os.path.join(root, "routings", used_files[2])
+        if s._graph_file not in self._graphs_dic:
+            self._graphs_dic[s._graph_file] = networkx.read_gml(s._graph_file, destringizer=int)
+        graph = self._graphs_dic[s._graph_file]
+        if len(self.topology_sizes) != 0 and len(graph) not in self.topology_sizes:
+            return None
+
+        if len(used_files) == 4:
+            graph = graph.copy()
+            self._graph_links_update(graph, os.path.join(root, "links_bw", used_files[3]))
+
+        if s._routing_file not in self._routings_dic:
+            self._routings_dic[s._routing_file] = self._create_routing_matrix(graph, s._routing_file)
+        s._set_routing_matrix(self._routings_dic[s._routing_file])
+        s._set_topology_object(graph)
+        self._process_flow_results(s)
+        if s._link_usage_line:
+            self._process_link_usage(s)
+        return s
 
     def _process_flow_results(self, s):
         """
@@ -886,7 +909,6 @@ class DatanetAPI:
 
         """
 
-        q_flows = queue.Queue()
         first_params = s._results_line.split('|')[0].split(',')
         first_params = list(map(float, first_params))
         s._set_global_packets(first_params[0])
@@ -900,27 +922,33 @@ class DatanetAPI:
 
         ptr = s._traffic_line.find('|')
         t = s._traffic_line[ptr+1:].split(';')
+        if t[-1] == "":
+            t.pop()
         s.maxAvgLambda = float(s._traffic_line[:ptr])
         sim_time  = float(s._status_line.split(';')[0])
+        network_size = s.get_network_size()
+        if not len(r) == len(f) == len(t) == network_size ** 2:
+            raise ValueError("Result and traffic row sizes must match the topology")
 
         m_result = []
         m_traffic = []
-        for i in range(0,len(r), int(math.sqrt(len(r)))):
+        for i in range(0, len(r), network_size):
             new_result_row = []
             new_traffic_row = []
-            for j in range(i, i+int(math.sqrt(len(r)))):
+            for j in range(i, i + network_size):
                 dict_result_srcdst = {}
                 aux_agg_ = r[j].split(',')
                 aux_agg = list(map(float, aux_agg_))
                 dict_result_agg = {'PktsDrop':aux_agg[2], "AvgDelay":aux_agg[3], "AvgLnDelay":aux_agg[4], "p10":aux_agg[5], "p20":aux_agg[6], "p50":aux_agg[7], "p80":aux_agg[8], "p90":aux_agg[9], "Jitter":aux_agg[10]}
 
                 lst_result_flows = []
+                generated_traffic = []
                 aux_result_flows = f[j].split(':')
                 for flow in aux_result_flows:
                     dict_result_tmp = {}
                     tmp_result_flow = flow.split(',')
                     tmp_result_flow = list(map(float, tmp_result_flow))
-                    q_flows.put([tmp_result_flow[0], tmp_result_flow[1]])
+                    generated_traffic.append((tmp_result_flow[0], tmp_result_flow[1]))
                     dict_result_tmp = {'PktsDrop':tmp_result_flow[2], "AvgDelay":tmp_result_flow[3], "AvgLnDelay":tmp_result_flow[4], "p10":tmp_result_flow[5], "p20":tmp_result_flow[6], "p50":tmp_result_flow[7], "p80":tmp_result_flow[8], "p90":tmp_result_flow[9], "Jitter":tmp_result_flow[10]}
                     lst_result_flows.append(dict_result_tmp)
 
@@ -931,11 +959,14 @@ class DatanetAPI:
                                     'TotalPktsGen':aux_agg[1]*sim_time}
                 lst_traffic_flows = []
                 aux_traffic_flows = t[j].split(':')
-                for flow in aux_traffic_flows:
+                if len(aux_traffic_flows) != len(aux_result_flows):
+                    raise ValueError("Mismatched traffic and performance flow counts")
+                for flow, q_values_for_flow in zip(aux_traffic_flows, generated_traffic):
                     dict_traffic = {}
-                    q_values_for_flow = q_flows.get()
                     tmp_traffic_flow = flow.split(',')
                     offset = self._timedistparams(tmp_traffic_flow,dict_traffic)
+                    if offset == -1 and any(q_values_for_flow):
+                        raise ValueError(f"Unknown time distribution for a flow with generated traffic: {flow}")
                     if offset != -1:
                         self._sizedistparams(tmp_traffic_flow, offset, dict_traffic)
                         # From kbps to bps
